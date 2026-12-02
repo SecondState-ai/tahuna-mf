@@ -1,42 +1,36 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-OWNER="TahunaLabs"
-REPO="tahuna-cli"
-BINARY_NAME="tahuna"
+BINARY_NAME="tahuna-mf"
 DEFAULT_BIN_DIR="${HOME}/.local/bin"
-CHANNELS_REPO_OWNER="TahunaLabs"
-CHANNELS_REPO_NAME="tahuna-cli"
-CHANNELS_CONFIG_PATH="releases/channels.conf"
+STABLE_URL="https://modelfactory.trysecondstate.com/downloads/cli"
+NIGHTLY_URL="https://develop.secondstate-model-factory.pages.dev/downloads/cli"
 DEFAULT_CHANNEL="stable"
 
 VERSION=""
-CHANNEL="${TAHUNA_RELEASE_CHANNEL:-$DEFAULT_CHANNEL}"
+CHANNEL="${TAHUNA_MF_RELEASE_CHANNEL:-$DEFAULT_CHANNEL}"
 BIN_DIR="$DEFAULT_BIN_DIR"
 MODIFY_PATH=true
-CHANNELS_URL="${TAHUNA_CHANNELS_URL:-https://raw.githubusercontent.com/${CHANNELS_REPO_OWNER}/${CHANNELS_REPO_NAME}/main/${CHANNELS_CONFIG_PATH}}"
 
 usage() {
   cat <<'EOF'
-Install the Tahuna CLI from GitHub Releases.
+Install tahuna-mf for Second State Model Factory.
 
 Usage:
-  install-tahuna.sh [--channel stable|nightly] [--version vX.Y.Z] [--bin-dir PATH]
-  install-tahuna.sh --help
+  install-tahuna-mf.sh [--channel stable|nightly] [--version VERSION] [--bin-dir PATH]
+  install-tahuna-mf.sh --help
 
 Options:
   --channel          Release channel to install from.
                      Default: stable
-  --version          Install a specific release tag (for example: v0.1.0).
-                     Overrides --channel when provided.
-  --bin-dir          Destination directory for the tahuna binary.
+  --version          Require this version to be current in the selected channel.
+  --bin-dir          Destination directory for the tahuna-mf binary.
                      Default: ~/.local/bin
   --no-modify-path   Do not modify shell profile to add bin dir to PATH.
   -h, --help         Show this help message.
 
 Environment:
-  TAHUNA_RELEASE_CHANNEL  Default channel override (stable|nightly)
-  TAHUNA_CHANNELS_URL     Override channel config URL
+  TAHUNA_MF_RELEASE_CHANNEL  Default channel override (stable|nightly)
 EOF
 }
 
@@ -53,22 +47,6 @@ download() {
   local url="$1"
   local output="$2"
   curl -fsSL --retry 3 --retry-delay 1 --connect-timeout 10 -o "$output" "$url"
-}
-
-resolve_channel_version() {
-  local channel="$1"
-  local config_path="$2"
-  grep -E "^[[:space:]]*${channel}[[:space:]]*=" "$config_path" \
-    || true
-}
-
-resolve_channel_version_value() {
-  local channel="$1"
-  local config_path="$2"
-  resolve_channel_version "$channel" "$config_path" \
-    | tail -n 1 \
-    | cut -d '=' -f 2- \
-    | tr -d '[:space:]'
 }
 
 while [[ $# -gt 0 ]]; do
@@ -142,16 +120,19 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [[ -z "$VERSION" ]]; then
-  channels_path="${tmpdir}/channels.conf"
-  info "Resolving channel ${CHANNEL}"
-  download "$CHANNELS_URL" "$channels_path"
-  VERSION="$(resolve_channel_version_value "$CHANNEL" "$channels_path")"
-  [[ -n "$VERSION" ]] || die "could not resolve channel ${CHANNEL} from ${CHANNELS_URL}"
-  info "Resolved ${CHANNEL} -> ${VERSION}"
-fi
+case "$CHANNEL" in
+  stable) release_base="$STABLE_URL" ;;
+  nightly) release_base="$NIGHTLY_URL" ;;
+esac
 
-release_base="https://github.com/${OWNER}/${REPO}/releases/download/${VERSION}"
+download "$release_base/version.txt" "$tmpdir/version.txt"
+channel_version="$(cat "$tmpdir/version.txt")"
+[[ -n "$channel_version" ]] || die "the $CHANNEL channel has no current version"
+if [[ -n "$VERSION" && "$VERSION" != "$channel_version" ]]; then
+  die "requested version $VERSION is unavailable in $CHANNEL (current: $channel_version)"
+fi
+info "Resolved ${CHANNEL} -> ${channel_version}"
+
 artifact_url="${release_base}/${artifact}"
 checksums_url="${release_base}/checksums.txt"
 
@@ -193,8 +174,8 @@ case ":$PATH:" in
   *)
     if [[ "$MODIFY_PATH" == "true" ]]; then
       path_line="export PATH=\"${BIN_DIR}:\$PATH\""
-      block_open="# >>> tahuna >>>"
-      block_close="# <<< tahuna <<<"
+      block_open="# >>> tahuna-mf >>>"
+      block_close="# <<< tahuna-mf <<<"
       path_block="${block_open}
 ${path_line}
 ${block_close}"
@@ -209,7 +190,12 @@ ${block_close}"
             shell_profile="${HOME}/.profile"
           fi
           ;;
-        fish) shell_profile="${HOME}/.config/fish/config.fish" ;;
+        fish)
+          shell_profile="${HOME}/.config/fish/config.fish"
+          path_block="${block_open}
+fish_add_path "${BIN_DIR}"
+${block_close}"
+          ;;
         *)    shell_profile="${HOME}/.profile" ;;
       esac
 
@@ -217,6 +203,7 @@ ${block_close}"
         if [[ -f "$shell_profile" ]] && grep -qF "$block_open" "$shell_profile" 2>/dev/null; then
           info "PATH already configured in ${shell_profile}"
         else
+          mkdir -p "$(dirname "$shell_profile")"
           echo >> "$shell_profile"
           echo "$path_block" >> "$shell_profile"
           info "Added ${BIN_DIR} to PATH in ${shell_profile}"
