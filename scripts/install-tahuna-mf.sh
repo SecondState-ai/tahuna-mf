@@ -160,14 +160,16 @@ fi
 
 info "Extracting archive"
 tar -xzf "$archive_path" -C "$tmpdir"
-[[ -f "${tmpdir}/${BINARY_NAME}" ]] || die "archive did not contain ${BINARY_NAME}"
+[[ -x "${tmpdir}/${BINARY_NAME}" ]] || die "archive did not contain the executable ${BINARY_NAME}"
+reported_version="$("${tmpdir}/${BINARY_NAME}" version)"
+[[ "$reported_version" == "$BINARY_NAME $channel_version" ]] || die "the $CHANNEL channel changed during installation; retry"
 
 mkdir -p "$BIN_DIR"
 install -m 0755 "${tmpdir}/${BINARY_NAME}" "${BIN_DIR}/${BINARY_NAME}"
 
 echo
 echo "Installed ${BINARY_NAME} to ${BIN_DIR}/${BINARY_NAME}"
-"${BIN_DIR}/${BINARY_NAME}" version || true
+printf '%s\n' "$reported_version"
 
 case ":$PATH:" in
   *":${BIN_DIR}:"*) ;;
